@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+base="app/src/main/java/com/qwermz33/drumstudio"
+javac -d "$tmp" "$base/Osc.java" "$base/HitDetector.java" "$base/X32Client.java" tests/StudioTest.java
+java -cp "$tmp" com.qwermz33.drumstudio.StudioTest
