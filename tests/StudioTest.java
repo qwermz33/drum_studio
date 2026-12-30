@@ -23,6 +23,26 @@ class StudioTest {
         check(!h.accept(-60,-30,250),"release");
         check(h.accept(-10,-30,300),"new hit");
         h.reset();check(!h.accept(-10,-30,350),"no false hit at connection");
+        Lab lab=new Lab();
+        lab.begin(1);
+        for(int i=0;i<8;i++){
+            float[] levels={-50,-6-i,i==3?-8:-15-i,-45,-45,-45};
+            check(lab.learn(levels,6,500L*i)==(i==7),"8 isolated hits");
+            if(i<7)check(!lab.learn(levels,6,500L*i+100),"ignore tail");
+        }
+        float[] isolated={-60,-6,-15,-45,-45,-45};
+        check(lab.filter(6,isolated)==2,"snare without hat");
+        check(lab.filter(4,isolated)==4,"hat alone");
+        check(lab.filter(6,new float[]{-60,-6,-12,-45,-45,-45})==6,"real simultaneous hat");
+        Lab saved=new Lab();saved.restore(1,lab.encode(1));
+        check(saved.filter(6,isolated)==2,"restore profile");
+        saved.forget();check(saved.filter(6,isolated)==6,"mapping reset");
+        for(int top=1;top<=16;top++)for(int bottom=1;bottom<=32;bottom*=2){
+            Meter m=new Meter(top,bottom,137,1234);
+            check(m.index(m.record)==2*top,"record boundary");
+            check(!m.audible(m.index(m.record))&&m.audible(2*top-1),"two bars");
+            check(m.step(m.record)==0&&m.step(m.record+Math.round(top*m.beatMs))==m.steps(),"notation");
+        }
         System.out.println("OSC and detector tests passed");
     }
 }
