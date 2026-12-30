@@ -3,10 +3,11 @@ package com.qwermz33.drumstudio;
 import java.net.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Single UDP socket. Only the meter subscription and channel-name queries are sent. */
+/** Single UDP socket. Only the meter subscription and channel metadata queries are sent. */
 final class X32Client implements AutoCloseable {
     interface Listener {
         void onFrame(Osc.Message packet,long timeMs);
+        void onIcon(int channel,int icon);
         void onName(int channel, String name);
         void onStatus(String status);
     }
@@ -30,7 +31,7 @@ final class X32Client implements AutoCloseable {
                 long nextSubscribe = 0, nextName = 0, lastMeter = 0, lastWarn = 0, started = now();
                 int nameChannel = 1;
                 long nextRta=0,nextSource=0;
-                boolean[] received=new boolean[32];
+                int[] received=new int[32];
                 int retries=0;
                 byte[] buffer = new byte[4096];
                 DatagramPacket p = new DatagramPacket(buffer, buffer.length);
@@ -44,11 +45,15 @@ final class X32Client implements AutoCloseable {
                         if(t>=nextRta){send(s,Osc.meterRequest(Osc.RTA));nextRta=t+4500;}
                         if(t>=nextSource){send(s,Osc.query(Osc.SOURCE));nextSource=t+1000;}
                     }else nextRta=nextSource=0;
-                    if(reloadNames){reloadNames=false;nameChannel=1;retries=0;java.util.Arrays.fill(received,false);}
+                    if(reloadNames){reloadNames=false;nameChannel=1;retries=0;java.util.Arrays.fill(received,0);}
                     if(nameChannel>32&&t>=nextName+350&&retries<2){retries++;nameChannel=1;}
-                    while(nameChannel<=32&&received[nameChannel-1])nameChannel++;
+                    while(nameChannel<=32&&received[nameChannel-1]==3)nameChannel++;
                     if (nameChannel <= 32 && t >= nextName) {
-                        send(s, Osc.query(Osc.channelAddress(nameChannel++)));
+                        String path=Osc.channelAddress(nameChannel);
+                        int flags=received[nameChannel-1];
+                        if((flags&1)==0)send(s,Osc.query(path));
+                        if((flags&2)==0)send(s,Osc.query(path.replace("/name","/icon")));
+                        nameChannel++;
                         nextName = t + 60;
                     }
                     if (t - (lastMeter == 0 ? started : lastMeter) > 2500 && t - lastWarn > 2500) {
@@ -70,7 +75,15 @@ final class X32Client implements AutoCloseable {
                         } else if(msg.spectrum!=null||Osc.SOURCE.equals(msg.address)){if(diagnostics)listener.onFrame(msg,time);}
                         else if (msg.value != null) {
                             int ch = Integer.parseInt(msg.address.substring(4, 6));
-                            if (ch >= 1 && ch <= 32){received[ch-1]=true;listener.onName(ch, msg.value);}
+                            if (ch >= 1 && ch <= 32){
+                                if(msg.address.endsWith("/icon")){
+                                    received[ch-1]|=2;
+                                    listener.onIcon(ch,Integer.parseInt(msg.value));
+                                }else{
+                                    received[ch-1]|=1;
+                                    listener.onName(ch,msg.value);
+                                }
+                            }
                         }
                     } catch (SocketTimeoutException ignored) {}
                 }

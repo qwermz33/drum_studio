@@ -53,6 +53,39 @@ final class Notation {
         }
         return output;
     }
+    static double radius(int bpm,int ticks){
+        return Math.min(100*bpm/2500.0,ticks/4.0);
+    }
+    // Estimate subdivision from surrounding onsets, excluding near-simultaneous voices.
+    static List<Row> automatic(List<Hit> input,Meter meter,int maxCells){
+        List<Hit> sorted=new ArrayList<>(input);
+        sorted.sort(Comparator.comparingDouble(h->h.tick));
+        int len=meter.top*96/meter.bottom;
+        List<Hit> aligned=new ArrayList<>();
+        double previous=Double.NEGATIVE_INFINITY;
+        for(int i=0;i<sorted.size();){
+            double t=sorted.get(i).tick;
+            int k=i+1, mask=1<<sorted.get(i).instrument;
+            while(k<sorted.size()&&sorted.get(k).tick-t<=Math.min(2.25,radius(meter.bpm,12))){
+                int bit=1<<sorted.get(k).instrument;
+                if((bit&mask)!=0)break;
+                mask|=bit;k++;
+            }
+            double next=k<sorted.size()?sorted.get(k).tick:Double.POSITIVE_INFINITY;
+            double gap=Math.min(t-previous,next-t);
+            int step=gap>=18?24:gap>=10?12:gap>=7?8:gap>=5?6:gap>=3.5?4:3;
+            if(len%step!=0)step=len%6==0?6:3;
+            double target=Math.round(t/step)*step;
+            boolean snap=Math.max(Math.abs(t-target),Math.abs(sorted.get(k-1).tick-target))<=radius(meter.bpm,step)
+                &&target>previous&&target<next;
+            for(int j=i;j<k;j++){
+                Hit h=sorted.get(j);
+                aligned.add(new Hit(h.instrument,snap?target:h.tick));
+            }
+            previous=t;i=k;
+        }
+        return render(aligned,meter,0,maxCells);
+    }
     // Work on a copy. Tolerance applies to notation only, never to the detector.
     static List<Hit> relaxed(List<Hit> input,Meter meter,int ms){
         List<Hit> sorted=new ArrayList<>(input);
@@ -114,6 +147,10 @@ final class Notation {
     static List<Row> build(List<Hit> hits,Meter m,int mode,int maxCells,int toleranceMs){
         int len=m.top*96/m.bottom;
         if(mode==0)hits=toleranceMs>0?relaxed(hits,m,toleranceMs):stabilize(hits,len);
+        return render(hits,m,mode,maxCells);
+    }
+    private static List<Row> render(List<Hit> hits,Meter m,int mode,int maxCells){
+        int len=m.top*96/m.bottom;
         TreeMap<Integer,List<Hit>> chunks=new TreeMap<>();
         for(Hit h:hits){
             int bar=(int)(h.tick+1.49)/len*len;

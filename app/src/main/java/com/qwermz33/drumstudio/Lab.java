@@ -23,6 +23,8 @@ final class Lab {
         for(int j=0;j<N;j++){
             Arrays.sort(samples[j]);
             row[j]=(samples[j][3]+samples[j][4])/2;
+            // Tom spill varies with striking position. Use the second-highest sample, capped to reject outliers.
+            if(i>=3&&j==2)row[j]=Math.min(samples[j][6],row[j]+3f);
         }
         rows[i]=row;
         cancel();
@@ -48,6 +50,20 @@ final class Lab {
     }
     // A quieter candidate survives if its peak exceeds the expected leakage.
     int filter(int mask,float[] peak){
+        // A drum can bleed into the hat mic at unity gain or even louder.
+        // Compare with its calibrated ratio before choosing the loudest source.
+        final int hat=2;
+        if((mask&(1<<hat))!=0){
+            for(int i=0;i<N;i++){
+                if(i==hat||!ready(i)||(mask&(1<<i))==0)continue;
+                float spill=rows[i][hat];
+                float margin=spill>=-2 ? 2.9f : 2.5f;
+                if(peak[hat]-peak[i]<=spill+margin){
+                    mask&=~(1<<hat);
+                    break;
+                }
+            }
+        }
         int remain=mask,keep=0;
         while(remain!=0){
             int src=-1;

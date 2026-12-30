@@ -62,7 +62,7 @@ final class Osc {
             ByteBuffer b = ByteBuffer.wrap(packet, 0, length).order(ByteOrder.BIG_ENDIAN);
             String address = readString(b);
             String type = readString(b);
-            if(SOURCE.equals(address)&&",i".equals(type)&&b.remaining()==4)
+            if((SOURCE.equals(address)||address.matches("/ch/[0-9]{2}/config/icon"))&&",i".equals(type)&&b.remaining()==4)
                 return new Message(address,Integer.toString(b.getInt()),null);
             if ((METERS.equals(address)||RTA.equals(address)) && ",b".equals(type)) {
                 if (b.remaining() < 8) return null;

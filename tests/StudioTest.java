@@ -122,6 +122,27 @@ class StudioTest {
         check(ChannelMap.propose(channels,assigned,new boolean[6])[2]==-1,"ambiguous hat");
         boolean[] manual=new boolean[6];manual[2]=true;
         check(ChannelMap.propose(channels,assigned,manual)[2]==0,"manual override");
+        int[] icons={10,2,4,9,6,7,8};
+        String[] unknown=new String[7];
+        Arrays.fill(unknown,"Mic");
+        check(Arrays.equals(ChannelMap.propose(unknown,icons,new int[6],new boolean[6]),new int[]{1,2,3,4,5,6}),"icon fallback");
+        unknown[0]="Hi-het";
+        check(ChannelMap.propose(unknown,icons,new int[6],new boolean[6])[2]==0,"name before ride icon");
+        ByteBuffer icon=ByteBuffer.allocate(64);
+        icon.put(Osc.query("/ch/01/config/icon")).putInt(0x2c690000).putInt(9);
+        check("9".equals(Osc.parse(icon.array(),icon.position()).value),"OSC icon");
+        Lab bleed=new Lab();
+        bleed.restore(1,"-14,0,0,-18,-20,-22,");
+        check(bleed.filter(6,new float[]{-39,-25,-23,-43,-45,-47})==2,"near equal bleed");
+        check(bleed.filter(6,new float[]{-39,-25,-21,-43,-45,-47})==6,"hat above calibrated spill");
+        check(Notation.radius(60,12)==2.4&&Notation.radius(120,6)==1.5,"adaptive cap");
+        java.util.List<Notation.Hit> mixed=new java.util.ArrayList<>();
+        for(int t:new int[]{0,12,24,32,40,48,54,60,66,72,76,80,84,88,92})
+            mixed.add(new Notation.Hit(1,t+0.2));
+        int retained=0;
+        for(Notation.Row row:Notation.automatic(mixed,slow,12))
+            for(Notation.Note note:row.notes)if(note.mask!=0)retained++;
+        check(retained==mixed.size(),"mixed subdivisions");
         ByteBuffer rt=ByteBuffer.allocate(224);
         rt.put(Osc.query(Osc.RTA));rt.put(new byte[]{44,98,0,0}).putInt(204);
         rt.order(ByteOrder.LITTLE_ENDIAN).putInt(50);

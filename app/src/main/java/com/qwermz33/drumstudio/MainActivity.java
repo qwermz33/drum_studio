@@ -24,9 +24,10 @@ public class MainActivity extends Activity {
     private static final int BG=0xff11121c, PANEL=0xff1d1f2c, LINE=0xff34364a, FG=0xfff0effa,
         MUTED=0xffa5a7bd, ACCENT=0xffac9bff, GREEN=0xff69d5be;
     private static final String[] INSTRUMENTS={"Бочка","Малый","Хэт","Том малый","Том средний","Том большой"};
-    private static final int[] DEFAULT_THRESHOLDS={-28,-28,-35,-28,-28,-28};
+    private static final int[] DEFAULT_THRESHOLDS={-28,-31,-35,-28,-30,-28};
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final float[] db=new float[32];
+    private final int[] icons=new int[32];
     private final String[] names=new String[32];
     private final int[] mapping=new int[6], threshold=new int[6], counts=new int[6];
     private final long[] flashes=new long[6];
@@ -297,7 +298,7 @@ public class MainActivity extends Activity {
         if(client==null||recording||lab.target>=0||collecting())return;
         int n=0;for(String s:names)if(s!=null)n++;
         if(n<32){mappingInfo.setText("Получено названий: "+n+"/32. При необходимости обнови список.");return;}
-        int[] proposed=ChannelMap.propose(names,mapping,manual);
+        int[] proposed=ChannelMap.propose(names,icons,mapping,manual);
         if(!Arrays.equals(proposed,mapping)){
             SharedPreferences.Editor edit=prefs.edit();
             for(int i=0;i<6;i++){
@@ -311,7 +312,7 @@ public class MainActivity extends Activity {
     private void retryNames(){
         if(client==null){notice("Сначала подключи X32",false);return;}
         for(int i=0;i<6;i++){manual[i]=false;prefs.edit().putBoolean("manual"+i,false).apply();}
-        Arrays.fill(names,null);mappingInfo.setText("Запрашиваю названия каналов…");
+        Arrays.fill(names,null);Arrays.fill(icons,0);mappingInfo.setText("Запрашиваю названия каналов…");
         client.reloadNames=true;
     }
     private void buildTrace(LinearLayout root){
@@ -380,7 +381,7 @@ public class MainActivity extends Activity {
         LinearLayout titleRow=row();
         TextView title=label("DrumStudio",30,FG);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView ver=label("0.6  /  X32",12,ACCENT);titleRow.addView(ver);add(root,titleRow,0);
+        TextView ver=label("0.7  /  X32",12,ACCENT);titleRow.addView(ver);add(root,titleRow,0);
 
         LinearLayout network=card();add(root,network,18);
         add(network,heading("Подключение"),0);
@@ -412,8 +413,8 @@ public class MainActivity extends Activity {
         weight(recRow,record,0);clearButton=btn("Очистить",false,this::clearHits);weight(recRow,clearButton,8);add(notation,recRow,12);
         buildReader(notation);
         LinearLayout setup=card();add(root,setup,12);add(setup,heading("Микрофоны"),0);
-        mappingInfo=label("Автовыбор по названиям при подключении",13,GREEN);add(setup,mappingInfo,6);
-        remap=btn("Обновить по названиям",false,()->new android.app.AlertDialog.Builder(this)
+        mappingInfo=label("Автовыбор по названиям и иконкам при подключении",13,GREEN);add(setup,mappingInfo,6);
+        remap=btn("Обновить по названиям и иконкам",false,()->new android.app.AlertDialog.Builder(this)
             .setTitle("Заменить ручные назначения?").setMessage("При изменении каналов калибровка сбросится.")
             .setNegativeButton("Отмена",null).setPositiveButton("Обновить",(dialog,k)->retryNames()).show());
         add(setup,remap,8);
@@ -510,6 +511,12 @@ public class MainActivity extends Activity {
                 }
                 if(msg.levels!=null)feed(msg.levels,t);
             });}
+            public void onIcon(int ch,int icon){ui.post(()->{
+                if(generation==token&&running){
+                    icons[ch-1]=icon;
+                    ui.removeCallbacks(nameRefresh);ui.postDelayed(nameRefresh,350);
+                }
+            });}
             public void onName(int ch,String name){ui.post(()->{
                 if(generation==token&&running){names[ch-1]=name;channelLabels[ch-1].setText(channelTitle(ch-1));ui.removeCallbacks(nameRefresh);ui.postDelayed(nameRefresh,350);}
             });}
@@ -532,7 +539,7 @@ public class MainActivity extends Activity {
         endSession();generation++;running=false;demo=false;recording=false;demoUnmapped=false;
         if(client!=null){client.close();client=null;}
         ui.removeCallbacks(demoLoop);ui.removeCallbacks(nameRefresh);
-        Arrays.fill(db,-90);Arrays.fill(names,null);lastPacket=0;packetCount=0;packetInterval=0;
+        Arrays.fill(db,-90);Arrays.fill(names,null);Arrays.fill(icons,0);lastPacket=0;packetCount=0;packetInterval=0;
         for(HitDetector d:detectors)d.reset();
         if(status!=null){status.setText("Не подключён");status.setTextColor(MUTED);refreshNames();updateControls();drawLive();}
     }
@@ -630,10 +637,9 @@ public class MainActivity extends Activity {
     }
     private final ArrayList<Notation.Hit> hits=new ArrayList<>();
     private java.util.List<Notation.Row> rows;
-    private Button back,forward,export,grid;
+    private Button back,forward,export;
     private TextView page;
-    private int rowIndex=-1,mode=0,toleranceMs;
-    private Button tolerance;
+    private int rowIndex=-1;
     private boolean dirty=true;
     private Meter displayMeter(){return takeMeter!=null?takeMeter:new Meter(numerator,denominator,bpm,0);}
     private void navigate(int direction){
@@ -644,7 +650,7 @@ public class MainActivity extends Activity {
     private int current(){return rowIndex<0?rows.size()-1:Math.min(rowIndex,rows.size()-1);}
     private void refreshScore(){
         if(dirty||rows==null){
-            rows=Notation.build(hits,displayMeter(),mode,12,toleranceMs);dirty=false;
+            rows=Notation.automatic(hits,displayMeter(),12);dirty=false;
         }
         int i=current();
         page.setText((i+1)+" / "+rows.size());
@@ -652,31 +658,8 @@ public class MainActivity extends Activity {
         export.setEnabled(!recording&&!hits.isEmpty()&&pdfRows==null);
         score.invalidate();
     }
-    private String toleranceLabel(){
-        return toleranceMs==0?"Допуск · Как в 0.4":"Допуск · ±"+toleranceMs+" мс";
-    }
     private void buildReader(LinearLayout parent){
-        toleranceMs=prefs.getInt("toleranceMs",150);
-        tolerance=btn(toleranceLabel(),false,()->{
-            int[] values={0,100,125,150,175,200};
-            String[] options={"Как в версии 0.4","±100 мс","±125 мс","±150 мс","±175 мс","±200 мс"};
-            new android.app.AlertDialog.Builder(this).setTitle("Допуск в режиме «Авто»")
-                .setSingleChoiceItems(options,Arrays.binarySearch(values,toleranceMs),(dialog,k)->{
-                    toleranceMs=values[k];
-                    prefs.edit().putInt("toleranceMs",toleranceMs).apply();
-                    tolerance.setText(toleranceLabel());dirty=true;refreshScore();dialog.dismiss();
-                }).setNegativeButton("Отмена",null).show();
-        });
-        add(parent,tolerance,8);
-        grid=btn("Ритм · Авто",false,()->{
-            String[] names={"Авто","Четверти","До 1/8","До 1/16","До 1/32","Триоли","Секстоли"};
-            int[] modes={0,1,2,4,8,3,6};
-            new android.app.AlertDialog.Builder(this).setTitle("Ритм всей записи").setItems(names,(dialog,k)->{
-                mode=modes[k];tolerance.setVisibility(mode==0?View.VISIBLE:View.GONE);grid.setText("Ритм · "+names[k]);dirty=true;refreshScore();
-            }).show();
-        });
-        LinearLayout tools=row();weight(tools,grid,0);
-        export=btn("Сохранить PDF",false,this::savePdf);weight(tools,export,6);add(parent,tools,10);
+        export=btn("Сохранить PDF",false,this::savePdf);add(parent,export,10);
         LinearLayout nav=row();back=btn("‹",false,()->navigate(-1));forward=btn("›",false,()->navigate(1));
         page=label("",15,FG);page.setGravity(Gravity.CENTER);
         weight(nav,back,0);weight(nav,page,0);weight(nav,forward,0);add(parent,nav,8);
