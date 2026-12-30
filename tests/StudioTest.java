@@ -86,6 +86,33 @@ class StudioTest {
         java.util.List<Notation.Hit> sync=java.util.Arrays.asList(new Notation.Hit(2,12),new Notation.Hit(1,36));
         check(Notation.build(sync,two,0,12).get(0).notes.get(0).mask==0,"keep offbeat");
         check(Notation.build(groove,two,1,12).get(4).notes.size()==2,"quarter override");
+        Meter slow=new Meter(4,4,60,0);
+        for(int ms:new int[]{100,125,150,175,200}){
+            java.util.List<Notation.Hit> eighths=new java.util.ArrayList<>();
+            for(int i=0;i<24;i++){
+                double t=i*12+(i%2==0?ms:-ms)*.024;
+                eighths.add(new Notation.Hit(2,t));
+                if(i%2==0)eighths.add(new Notation.Hit(i%4==0?0:1,t));
+            }
+            java.util.List<Notation.Row> take=Notation.build(eighths,slow,0,12,ms);
+            check(take.size()==3,"three measures");
+            for(Notation.Row row:take){
+                check(row.notes.size()==8,"eight onsets");
+                for(Notation.Note n:row.notes)check(n.base==12&&n.tuplet==0&&(n.mask&4)!=0,"regular eighths");
+            }
+            check(eighths.get(0).tick==ms*.024,"preserve raw hits");
+        }
+        java.util.List<Notation.Hit> late=java.util.Arrays.asList(new Notation.Hit(0,4.32));
+        check(Notation.relaxed(late,slow,150).get(0).tick>4,"180ms outside 150");
+        check(Notation.relaxed(late,slow,200).get(0).tick==0,"180ms inside 200");
+        for(int div:new int[]{12,16,24,32}){
+            java.util.List<Notation.Hit> fast=new java.util.ArrayList<>();
+            for(int i=0;i<div;i++)fast.add(new Notation.Hit(1,i*96.0/div));
+            int played=0;
+            for(Notation.Row row:Notation.build(fast,slow,0,12,200))
+                for(Notation.Note n:row.notes)if(n.mask!=0)played++;
+            check(played==div,"retain rapid strokes "+div);
+        }
         System.out.println("OSC and detector tests passed");
     }
 }

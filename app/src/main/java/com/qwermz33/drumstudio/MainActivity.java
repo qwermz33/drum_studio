@@ -290,7 +290,7 @@ public class MainActivity extends Activity {
         LinearLayout titleRow=row();
         TextView title=label("DrumStudio",30,FG);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView ver=label("0.4  /  X32",12,ACCENT);titleRow.addView(ver);add(root,titleRow,0);
+        TextView ver=label("0.5  /  X32",12,ACCENT);titleRow.addView(ver);add(root,titleRow,0);
 
         LinearLayout network=card();add(root,network,18);
         add(network,heading("Подключение"),0);
@@ -522,7 +522,8 @@ public class MainActivity extends Activity {
     private java.util.List<Notation.Row> rows;
     private Button back,forward,export,grid;
     private TextView page;
-    private int rowIndex=-1,mode=0;
+    private int rowIndex=-1,mode=0,toleranceMs;
+    private Button tolerance;
     private boolean dirty=true;
     private Meter displayMeter(){return takeMeter!=null?takeMeter:new Meter(numerator,denominator,bpm,0);}
     private void navigate(int direction){
@@ -533,7 +534,7 @@ public class MainActivity extends Activity {
     private int current(){return rowIndex<0?rows.size()-1:Math.min(rowIndex,rows.size()-1);}
     private void refreshScore(){
         if(dirty||rows==null){
-            rows=Notation.build(hits,displayMeter(),mode,12);dirty=false;
+            rows=Notation.build(hits,displayMeter(),mode,12,toleranceMs);dirty=false;
         }
         int i=current();
         page.setText((i+1)+" / "+rows.size());
@@ -541,12 +542,27 @@ public class MainActivity extends Activity {
         export.setEnabled(!recording&&!hits.isEmpty()&&pdfRows==null);
         score.invalidate();
     }
+    private String toleranceLabel(){
+        return toleranceMs==0?"Допуск · Как в 0.4":"Допуск · ±"+toleranceMs+" мс";
+    }
     private void buildReader(LinearLayout parent){
+        toleranceMs=prefs.getInt("toleranceMs",150);
+        tolerance=btn(toleranceLabel(),false,()->{
+            int[] values={0,100,125,150,175,200};
+            String[] options={"Как в версии 0.4","±100 мс","±125 мс","±150 мс","±175 мс","±200 мс"};
+            new android.app.AlertDialog.Builder(this).setTitle("Допуск в режиме «Авто»")
+                .setSingleChoiceItems(options,Arrays.binarySearch(values,toleranceMs),(dialog,k)->{
+                    toleranceMs=values[k];
+                    prefs.edit().putInt("toleranceMs",toleranceMs).apply();
+                    tolerance.setText(toleranceLabel());dirty=true;refreshScore();dialog.dismiss();
+                }).setNegativeButton("Отмена",null).show();
+        });
+        add(parent,tolerance,8);
         grid=btn("Ритм · Авто",false,()->{
             String[] names={"Авто","Четверти","До 1/8","До 1/16","До 1/32","Триоли","Секстоли"};
             int[] modes={0,1,2,4,8,3,6};
             new android.app.AlertDialog.Builder(this).setTitle("Ритм всей записи").setItems(names,(dialog,k)->{
-                mode=modes[k];grid.setText("Ритм · "+names[k]);dirty=true;refreshScore();
+                mode=modes[k];tolerance.setVisibility(mode==0?View.VISIBLE:View.GONE);grid.setText("Ритм · "+names[k]);dirty=true;refreshScore();
             }).show();
         });
         LinearLayout tools=row();weight(tools,grid,0);

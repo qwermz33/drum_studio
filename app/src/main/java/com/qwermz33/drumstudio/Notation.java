@@ -53,6 +53,39 @@ final class Notation {
         }
         return output;
     }
+    // Work on a copy. Tolerance applies to notation only, never to the detector.
+    static List<Hit> relaxed(List<Hit> input,Meter meter,int ms){
+        List<Hit> sorted=new ArrayList<>(input);
+        sorted.sort(Comparator.comparingDouble(h->h.tick));
+        int len=meter.top*96/meter.bottom;
+        int step=len%12==0?12:len%6==0?6:3;
+        double radius=Math.min(ms*meter.bpm/2500.0,step*.45);
+        List<Hit> result=new ArrayList<>(sorted.size());
+        for(int i=0;i<sorted.size();){
+            double first=sorted.get(i).tick;
+            long slot=Math.round(first/step);
+            int k=i,mask=0;
+            boolean distinct=false;
+            while(k<sorted.size()&&Math.round(sorted.get(k).tick/step)==slot){
+                Hit h=sorted.get(k++);
+                int bit=1<<h.instrument;
+                if((mask&bit)!=0||h.tick-first>2.25)distinct=true;
+                mask|=bit;
+            }
+            double last=sorted.get(k-1).tick;
+            double target=slot*step;
+            // Do not collapse rolls or the inner strokes of a tuplet into one note.
+            boolean rapidTail=i>=2&&first-sorted.get(i-1).tick<=4.6
+                &&first-sorted.get(i-2).tick<=9.2&&sorted.get(i-1).tick-sorted.get(i-2).tick>2.25;
+            boolean snap=!rapidTail&&!distinct&&Math.max(Math.abs(first-target),Math.abs(last-target))<=radius+1e-8;
+            for(int j=i;j<k;j++){
+                Hit h=sorted.get(j);
+                result.add(new Hit(h.instrument,snap?target:h.tick));
+            }
+            i=k;
+        }
+        return result;
+    }
     static int choose(List<Hit> hits,int q,int mode){
         if(mode!=0)return mode;
         Set<Double> starts=new TreeSet<>();
@@ -76,8 +109,11 @@ final class Notation {
         return best;
     }
     static List<Row> build(List<Hit> hits,Meter m,int mode,int maxCells){
+        return build(hits,m,mode,maxCells,0);
+    }
+    static List<Row> build(List<Hit> hits,Meter m,int mode,int maxCells,int toleranceMs){
         int len=m.top*96/m.bottom;
-        if(mode==0)hits=stabilize(hits,len);
+        if(mode==0)hits=toleranceMs>0?relaxed(hits,m,toleranceMs):stabilize(hits,len);
         TreeMap<Integer,List<Hit>> chunks=new TreeMap<>();
         for(Hit h:hits){
             int bar=(int)(h.tick+1.49)/len*len;
