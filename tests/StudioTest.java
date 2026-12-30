@@ -38,10 +38,10 @@ class StudioTest {
         check(saved.filter(6,isolated)==2,"restore profile");
         saved.forget();check(saved.filter(6,isolated)==6,"mapping reset");
         for(int top=1;top<=16;top++)for(int bottom=1;bottom<=32;bottom*=2){
-            Meter m=new Meter(top,bottom,137,1234);
-            check(m.index(m.record)==2*top,"record boundary");
-            check(!m.audible(m.index(m.record))&&m.audible(2*top-1),"two bars");
-            check(m.step(m.record)==0&&m.step(m.record+Math.round(top*m.beatMs))==m.steps(),"notation");
+            Meter clock=new Meter(top,bottom,137,1234);
+            check(clock.index(clock.record)==2*top,"record boundary");
+            check(!clock.audible(clock.index(clock.record))&&clock.audible(2*top-1),"two bars");
+            check(clock.step(clock.record)==0&&clock.step(clock.record+Math.round(top*clock.beatMs))==clock.steps(),"notation");
         }
         System.out.println("OSC and detector tests passed");
     }
