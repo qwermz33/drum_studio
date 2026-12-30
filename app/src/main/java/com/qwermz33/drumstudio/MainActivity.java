@@ -557,7 +557,7 @@ public class MainActivity extends Activity {
         java.util.List<Notation.Row> copy=pdfRows;Meter m=pdfMeter;
         new Thread(()->{
             String message="PDF сохранён";
-            try(android.graphics.pdf.PdfDocument doc=new android.graphics.pdf.PdfDocument();
+            android.graphics.pdf.PdfDocument doc=new android.graphics.pdf.PdfDocument();try(
                 java.io.OutputStream out=getContentResolver().openOutputStream(uri,"w")){
                 if(out==null)throw new java.io.IOException();
                 for(int first=0;first<copy.size();first+=6){
@@ -575,7 +575,7 @@ public class MainActivity extends Activity {
                     }finally{doc.finishPage(pg);}
                 }
                 doc.writeTo(out);
-            }catch(Exception e){message="Не удалось записать PDF. Выбери другую папку.";}
+            }catch(Exception e){message="Не удалось записать PDF. Выбери другую папку.";}finally{doc.close();}
             String resultText=message;
             ui.post(()->{pdfRows=null;if(!isDestroyed()){refreshScore();Toast.makeText(this,resultText,Toast.LENGTH_LONG).show();}});
         },"Studio-PDF").start();
