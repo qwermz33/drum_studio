@@ -35,7 +35,7 @@ public class MainActivity extends Activity {
     private final TextView[] countViews=new TextView[6], channelLabels=new TextView[32];
     private final Spinner[] channelSpinners=new Spinner[6];
     private final SeekBar[] sliders=new SeekBar[6];
-    private final ArrayList<Hit> hits=new ArrayList<>();
+
     private SharedPreferences prefs;
     private X32Client client;
     private int generation=0, bpm=100, demoTick;
@@ -159,8 +159,8 @@ public class MainActivity extends Activity {
             flashes[i]=SystemClock.elapsedRealtime()+180;
             if(recording&&times[i]>=recordStart){
                 counts[i]++;
-                if(hits.size()>=20000)hits.remove(0);
-                hits.add(new Hit(i,meter.step(times[i])));
+                
+                hits.add(new Notation.Hit(i,(times[i]-recordStart)*meter.bpm/2500.0));dirty=true;
             }
         }
     }
@@ -212,7 +212,7 @@ public class MainActivity extends Activity {
             .setNegativeButton("Отмена",null).setPositiveButton("Готово",(dialog,which)->{
                 n.clearFocus();d.clearFocus();numerator=n.getValue();denominator=1<<d.getValue();
                 prefs.edit().putInt("num",numerator).putInt("den",denominator).apply();
-                updateControls();score.invalidate();
+                dirty=true;updateControls();refreshScore();
             }).show();
     }
     private class Swing extends View{
@@ -236,9 +236,9 @@ public class MainActivity extends Activity {
             int b=meter.index(time);
             if(b>=0&&b!=lastBeat){
                 lastBeat=b;
-                boolean count=meter.audible(b);
-                if(count&&tone!=null)tone.startTone(b%numerator==0?android.media.ToneGenerator.TONE_DTMF_D:android.media.ToneGenerator.TONE_PROP_BEEP,
-                    (int)Math.min(b%numerator==0?85:42,Math.min(meter.beatMs*.65,meter.record-time)));
+                boolean count=b<2*numerator;
+                if(meter.audible(b)&&tone!=null)tone.startTone(b%numerator==0?android.media.ToneGenerator.TONE_DTMF_D:android.media.ToneGenerator.TONE_PROP_BEEP,
+                    (int)Math.min(b%numerator==0?85:42,meter.beatMs*.65));
                 metroText.setText((count?"Отсчёт "+(b/numerator+1)+"/2":"Такт "+(b/numerator-1))+"   ·   "+(b%numerator+1)+" / "+numerator);
                 if(!count)record.setText("Остановить");
             }
@@ -248,7 +248,7 @@ public class MainActivity extends Activity {
     private void endSession(){
         discard();lab.cancel();recording=false;ui.removeCallbacks(tick);
         if(tone!=null){tone.stopTone();tone.release();tone=null;}
-        metroText.setText("Два такта со звуком, затем без звука");swing.invalidate();
+        metroText.setText("Два такта отсчёта и клик до остановки");swing.invalidate();
         getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     private void buildUI(){
@@ -257,7 +257,7 @@ public class MainActivity extends Activity {
         LinearLayout titleRow=row();
         TextView title=label("DrumStudio",30,FG);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView ver=label("0.2  /  X32",12,ACCENT);titleRow.addView(ver);add(root,titleRow,0);
+        TextView ver=label("0.3  /  X32",12,ACCENT);titleRow.addView(ver);add(root,titleRow,0);
 
         LinearLayout network=card();add(root,network,18);
         add(network,heading("Подключение"),0);
@@ -280,13 +280,13 @@ public class MainActivity extends Activity {
         rhythm.addView(btn("+",false,()->changeBpm(1)),new LinearLayout.LayoutParams(dp(42),dp(44)));
         add(notation,rhythm,8);
         swing=new Swing();notation.addView(swing,new LinearLayout.LayoutParams(-1,dp(60)));
-        metroText=label("Два такта со звуком, затем без звука",13,GREEN);metroText.setGravity(Gravity.CENTER);add(notation,metroText,4);
+        metroText=label("Два такта отсчёта и клик до остановки",13,GREEN);metroText.setGravity(Gravity.CENTER);add(notation,metroText,4);
         add(notation,heading("Нотная запись"),12);
         score=new ScoreView();notation.addView(score,new LinearLayout.LayoutParams(-1,dp(135)));
         hitCount=label("Удары: 0",13,MUTED);add(notation,hitCount,0);
         LinearLayout recRow=row();record=btn("Начать запись",true,this::toggleRecord);
         weight(recRow,record,0);clearButton=btn("Очистить",false,this::clearHits);weight(recRow,clearButton,8);add(notation,recRow,12);
-        add(notation,label("Сетка 1/16 или 1/32. Длительности пока не определяются.",12,MUTED),8);
+        buildReader(notation);
         LinearLayout setup=card();add(root,setup,12);add(setup,heading("Микрофоны"),0);
         add(setup,label("Назначь каждому инструменту свой канал. Порог ниже — чувствительность выше.",12,MUTED),6);
         for(int i=0;i<6;i++) buildInstrument(setup,i);
@@ -429,7 +429,7 @@ public class MainActivity extends Activity {
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         updateControls();
     }
-    private void clearHits(){hits.clear();Arrays.fill(counts,0);Arrays.fill(flashes,0);
+    private void clearHits(){hits.clear();dirty=true;rowIndex=-1;Arrays.fill(counts,0);Arrays.fill(flashes,0);
         takeMeter=null;drawLive();}
     private void feed(float[] levels,long timestamp){
         if(lastPacket>0&&timestamp-lastPacket>600){for(HitDetector d:detectors)d.reset();packetInterval=0;}
@@ -444,6 +444,7 @@ public class MainActivity extends Activity {
                 mask|=1<<i;times[i]=timestamp;
             }
         }
+        if((mask&pending)!=0)flush();
         if(mask!=0&&pending==0){
             windowStart=timestamp;Arrays.fill(peaks,-90);ui.postDelayed(finishWindow,65);
         }
@@ -458,6 +459,7 @@ public class MainActivity extends Activity {
         if(rate==null)return;
         boolean stale=lastPacket>0&&System.nanoTime()/1_000_000L-lastPacket>1000;
         rate.setText("Пакеты: "+packetCount+"  ·  частота: "+(!stale&&packetInterval>0?String.format(Locale.US,"%.1f Гц",1000.0/packetInterval):"—"));
+        if(recording&&hits.size()>=20000){flush();endSession();updateControls();Toast.makeText(this,"Предел 20 000 ударов. Сохрани PDF.",Toast.LENGTH_LONG).show();}
         if(stale&&(recording||lab.target>=0)){endSession();updateControls();}
         for(int i=0;i<6;i++){
             int ch=effectiveChannel(i);
@@ -465,13 +467,10 @@ public class MainActivity extends Activity {
             countViews[i].setText(String.valueOf(counts[i]));
         }
         if(inputList.getVisibility()==View.VISIBLE)for(int ch=0;ch<32;ch++)channelBars[ch].set(stale?-90:db[ch],Float.NaN,false);
-        int sum=0;for(int n:counts)sum+=n;hitCount.setText("Удары: "+sum+(recording&&now()>=recordStart?"  ·  запись идёт":""));score.invalidate();
+        int sum=0;for(int n:counts)sum+=n;hitCount.setText("Удары: "+sum+(recording&&now()>=recordStart?"  ·  запись идёт":""));if(dirty||export.isEnabled()!=(!recording&&!hits.isEmpty()&&pdfRows==null))refreshScore();
     }
     @Override protected void onStop(){super.onStop();stopSource();}
     @Override protected void onDestroy(){ui.removeCallbacksAndMessages(null);if(client!=null)client.close();super.onDestroy();}
-    private static final class Hit{
-        final int instrument,step;Hit(int instrument,int step){this.instrument=instrument;this.step=step;}
-    }
     private class LevelBar extends View{
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float level=-90,th=Float.NaN;boolean active;
         LevelBar(){super(MainActivity.this);setMinimumHeight(dp(28));}
@@ -486,41 +485,99 @@ public class MainActivity extends Activity {
             c.drawText(level<=-90?"—":Math.round(level)+" dB",w,y+dp(4),p);
         }
     }
-    private class ScoreView extends View{
-        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);ScoreView(){super(MainActivity.this);}
-        @Override protected void onDraw(Canvas c){
-            float w=getWidth(),line=dp(9),top=dp(38),left=dp(36),right=w-dp(6);
-            if(right<=left)return;
-            p.setColor(MUTED);p.setStrokeWidth(dp(1));
-            for(int i=0;i<5;i++)c.drawLine(dp(3),top+i*line,right,top+i*line,p);
-            p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));c.drawRect(dp(5),top,dp(10),top+line*4,p);p.setStyle(Paint.Style.FILL);
-            Meter m=takeMeter!=null?takeMeter:new Meter(numerator,denominator,bpm,0);
-            p.setTextAlign(Paint.Align.CENTER);p.setTextSize(dp(12));c.drawText(""+m.top,dp(23),top+line*1.6f,p);c.drawText(""+m.bottom,dp(23),top+line*3.6f,p);
-            int latest=hits.isEmpty()?0:hits.get(hits.size()-1).step;
-            int len=m.steps(),width=Math.min(len,Math.max(8,(int)((right-left)/dp(8))));
-            int first=latest/len*len+latest%len/width*width;
-            int slots=Math.min(width,len-first%len);
-            if(width==len&&len*2*dp(8)<=right-left){first=Math.max(0,first-len);slots=len*2;}
-            float sw=(right-left)/slots;
-            for(int n=0;n<slots;n+=len){
-                float x=left+n*sw;p.setColor(LINE);p.setStrokeWidth(dp(1));c.drawLine(x,top-dp(2),x,top+line*4+dp(2),p);
-                p.setTextSize(dp(10));p.setColor(MUTED);c.drawText(""+((first+n)/len+1),x+dp(5),top-dp(25),p);
-            }
-            float[] pos={3.5f,1.5f,-.5f,.5f,1f,2.5f};
-            int[] mask=new int[slots];
-            for(int h=hits.size()-1;h>=0;h--){Hit hit=hits.get(h);int step=hit.step-first;if(step<0)break;if(step<slots)mask[step]|=1<<hit.instrument;}
-            for(int step=0;step<slots;step++)if(mask[step]!=0){
-                float x=left+(step+.5f)*sw;float min=0,max=0;boolean firstNote=true;
-                for(int i=0;i<6;i++)if((mask[step]&(1<<i))!=0){
-                    float y=top+pos[i]*line;
-                    if(firstNote){min=max=y;firstNote=false;}else{min=Math.min(min,y);max=Math.max(max,y);}
-                    p.setColor(FG);p.setStrokeWidth(dp(1.5f));
-                    if(i==2){c.drawLine(x-dp(3),y-dp(3),x+dp(3),y+dp(3),p);c.drawLine(x-dp(3),y+dp(3),x+dp(3),y-dp(3),p);}
-                    else c.drawOval(x-dp(3.2f),y-dp(2.5f),x+dp(3.2f),y+dp(2.5f),p);
-                }
-                p.setStrokeWidth(dp(1.2f));c.drawLine(x+dp(3),max,x+dp(3),min-dp(17),p);
-            }
-            if(hits.isEmpty()){p.setColor(MUTED);p.setTextSize(dp(12));c.drawText("Ноты появятся после начала записи",w/2,top+line*4+dp(27),p);}
+    private final ArrayList<Notation.Hit> hits=new ArrayList<>();
+    private java.util.List<Notation.Row> rows;
+    private Button back,forward,export,grid;
+    private TextView page;
+    private int rowIndex=-1,mode=0;
+    private boolean dirty=true;
+    private Meter displayMeter(){return takeMeter!=null?takeMeter:new Meter(numerator,denominator,bpm,0);}
+    private void navigate(int direction){
+        rowIndex=Math.max(0,Math.min(rows.size()-1,current()+direction));
+        if(rowIndex==rows.size()-1)rowIndex=-1;
+        refreshScore();
+    }
+    private int current(){return rowIndex<0?rows.size()-1:Math.min(rowIndex,rows.size()-1);}
+    private void refreshScore(){
+        if(dirty||rows==null){
+            rows=Notation.build(hits,displayMeter(),mode,12);dirty=false;
         }
+        int i=current();
+        page.setText((i+1)+" / "+rows.size());
+        back.setEnabled(i>0);forward.setEnabled(i+1<rows.size());
+        export.setEnabled(!recording&&!hits.isEmpty()&&pdfRows==null);
+        score.invalidate();
+    }
+    private void buildReader(LinearLayout parent){
+        grid=btn("Ритм · Авто",false,()->{
+            String[] names={"Авто","До 1/16","До 1/32","Триоли","Секстоли"};
+            int[] modes={0,4,8,3,6};
+            new android.app.AlertDialog.Builder(this).setTitle("Ритм всей записи").setItems(names,(dialog,k)->{
+                mode=modes[k];grid.setText("Ритм · "+names[k]);dirty=true;refreshScore();
+            }).show();
+        });
+        LinearLayout tools=row();weight(tools,grid,0);
+        export=btn("Сохранить PDF",false,this::savePdf);weight(tools,export,6);add(parent,tools,10);
+        LinearLayout nav=row();back=btn("‹",false,()->navigate(-1));forward=btn("›",false,()->navigate(1));
+        page=label("",15,FG);page.setGravity(Gravity.CENTER);
+        weight(nav,back,0);weight(nav,page,0);weight(nav,forward,0);add(parent,nav,8);
+        refreshScore();
+    }
+    private class ScoreView extends View{
+        ScoreView(){
+            super(MainActivity.this);setBackgroundColor(Color.WHITE);
+            if(android.os.Build.VERSION.SDK_INT>=29)setForceDarkAllowed(false);
+        }
+        @Override protected void onDraw(Canvas c){
+            if(rows==null||getWidth()==0)return;
+            c.drawColor(Color.WHITE);
+            float scale=Math.min(getWidth()/316f,getHeight()/124f);
+            c.save();c.translate(8*scale,getHeight()/2f+scale*5);c.scale(scale,scale);
+            new Staff(c).draw(rows.get(current()),displayMeter(),getWidth()/scale-16);
+            c.restore();
+        }
+    }
+    private java.util.List<Notation.Row> pdfRows;
+    private Meter pdfMeter;
+    private void savePdf(){
+        if(recording||hits.isEmpty()||pdfRows!=null)return;
+        pdfRows=rows;pdfMeter=displayMeter();refreshScore();
+        android.content.Intent intent=new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        intent.setType("application/pdf");
+        intent.putExtra(android.content.Intent.EXTRA_TITLE,"DrumStudio-"+System.currentTimeMillis()+".pdf");
+        try{startActivityForResult(intent,77);}
+        catch(android.content.ActivityNotFoundException e){pdfRows=null;refreshScore();Toast.makeText(this,"Нет приложения для сохранения файлов",Toast.LENGTH_LONG).show();}
+    }
+    @Override protected void onActivityResult(int request,int result,android.content.Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=77||pdfRows==null)return;
+        if(result!=RESULT_OK||data==null||data.getData()==null){pdfRows=null;refreshScore();return;}
+        android.net.Uri uri=data.getData();
+        java.util.List<Notation.Row> copy=pdfRows;Meter m=pdfMeter;
+        new Thread(()->{
+            String message="PDF сохранён";
+            try(android.graphics.pdf.PdfDocument doc=new android.graphics.pdf.PdfDocument();
+                java.io.OutputStream out=getContentResolver().openOutputStream(uri,"w")){
+                if(out==null)throw new java.io.IOException();
+                for(int first=0;first<copy.size();first+=6){
+                    int number=first/6+1;
+                    android.graphics.pdf.PdfDocument.Page pg=doc.startPage(new android.graphics.pdf.PdfDocument.PageInfo.Builder(595,842,number).create());
+                    try{
+                        Canvas c=pg.getCanvas();c.drawColor(Color.WHITE);
+                        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);p.setTextSize(15);
+                        c.drawText("DrumStudio    "+m.top+"/"+m.bottom+"    "+m.bpm+" BPM",32,34,p);
+                        c.drawText(number+" / "+((copy.size()+5)/6),500,34,p);
+                        Staff staff=new Staff(c);
+                        for(int j=0;j<6&&first+j<copy.size();j++){
+                            c.save();c.translate(32,112+j*127);staff.draw(copy.get(first+j),m,531);c.restore();
+                        }
+                    }finally{doc.finishPage(pg);}
+                }
+                doc.writeTo(out);
+            }catch(Exception e){message="Не удалось записать PDF. Выбери другую папку.";}
+            String resultText=message;
+            ui.post(()->{pdfRows=null;if(!isDestroyed()){refreshScore();Toast.makeText(this,resultText,Toast.LENGTH_LONG).show();}});
+        },"Studio-PDF").start();
     }
 }

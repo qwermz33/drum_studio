@@ -40,9 +40,29 @@ class StudioTest {
         for(int top=1;top<=16;top++)for(int bottom=1;bottom<=32;bottom*=2){
             Meter clock=new Meter(top,bottom,137,1234);
             check(clock.index(clock.record)==2*top,"record boundary");
-            check(!clock.audible(clock.index(clock.record))&&clock.audible(2*top-1),"two bars");
+            check(clock.audible(clock.index(clock.record))&&clock.audible(2*top-1),"two bars");
             check(clock.step(clock.record)==0&&clock.step(clock.record+Math.round(top*clock.beatMs))==clock.steps(),"notation");
         }
+        Meter four=new Meter(4,4,100,0);
+        for(int div:new int[]{1,2,4,8,16,32,12,24}){
+            java.util.List<Notation.Hit> taps=new java.util.ArrayList<>();
+            for(int i=0;i<div;i++)taps.add(new Notation.Hit(0,i*96.0/div));
+            taps.add(new Notation.Hit(2,0));
+            int sum=0,seen=0;
+            for(Notation.Row row:Notation.build(taps,four,0,12)){
+                check(row.notes.size()<=12,"line wrap");
+                for(Notation.Note n:row.notes){
+                    sum+=n.span;
+                    check(n.span==96/div,"duration "+div);
+                    if(n.mask!=0)seen++;
+                    if(n.tick==0)check(n.mask==5,"chord");
+                    if(div==12||div==24)check(n.tuplet==div/4,"tuplet");
+                }
+                if(div==8||div==16||div==32)check(Notation.beamEnd(row.notes,0)==Math.min(div/4,4),"beams");
+            }
+            check(sum==96&&seen==div,"complete measure");
+        }
+        check(Notation.build(java.util.Arrays.asList(new Notation.Hit(1,0),new Notation.Hit(2,96*9)),four,0,12).size()==10,"previous bars");
         System.out.println("OSC and detector tests passed");
     }
 }
