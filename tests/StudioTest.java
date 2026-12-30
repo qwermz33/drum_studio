@@ -63,6 +63,29 @@ class StudioTest {
             check(sum==96&&seen==div,"complete measure");
         }
         check(Notation.build(java.util.Arrays.asList(new Notation.Hit(1,0),new Notation.Hit(2,96*9)),four,0,12).size()==10,"previous bars");
+        Meter two=new Meter(2,4,100,0);
+        java.util.List<Notation.Hit> groove=new java.util.ArrayList<>();
+        double[] shifts={0,0.4,1,-1,3,4,6,6.5,7,5,4,3};
+        for(int i=0;i<shifts.length;i++){
+            double t=24*i+shifts[i];
+            groove.add(new Notation.Hit(i%2,t));
+            groove.add(new Notation.Hit(2,t+1));
+        }
+        java.util.List<Notation.Row> simple=Notation.build(groove,two,0,12);
+        check(simple.size()==6,"2/4 bar count");
+        for(Notation.Row row:simple){
+            check(row.notes.size()==2,"no spurious rests");
+            for(Notation.Note note:row.notes)
+                check(note.base==24&&note.mask==(note.tick==0?5:6)&&note.tuplet==0,"stable 2/4 chords");
+        }
+        check(groove.get(12).tick==150,"original timing unchanged");
+        for(int i=1;i<23;i++){
+            java.util.List<Notation.Hit> chord=java.util.Arrays.asList(new Notation.Hit(0,i),new Notation.Hit(2,i));
+            check(Notation.choose(chord,0,0)==4,"isolated chord cannot create tuplets");
+        }
+        java.util.List<Notation.Hit> sync=java.util.Arrays.asList(new Notation.Hit(2,12),new Notation.Hit(1,36));
+        check(Notation.build(sync,two,0,12).get(0).notes.get(0).mask==0,"keep offbeat");
+        check(Notation.build(groove,two,1,12).get(4).notes.size()==2,"quarter override");
         System.out.println("OSC and detector tests passed");
     }
 }

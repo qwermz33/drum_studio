@@ -19,22 +19,65 @@ final class Notation {
         boolean last;
         Row(int b){bar=b;}
     }
+    // Keep original timestamps for switching grids. An onset can carry several voices.
+    private static List<Hit> stabilize(List<Hit> input,int len){
+        List<Hit> sorted=new ArrayList<>(input);
+        sorted.sort(Comparator.comparingDouble(h->h.tick));
+        List<Hit> output=new ArrayList<>(input.size());
+        double prev=Double.NEGATIVE_INFINITY;
+        int run=0;
+        for(int i=0;i<sorted.size();){
+            double first=sorted.get(i).tick;
+            int k=i,mask=0;
+            while(k<sorted.size()&&sorted.get(k).tick-first<=2.25){
+                int bit=1<<sorted.get(k).instrument;
+                if((mask&bit)!=0)break;
+                mask|=bit;k++;
+            }
+            double t=(first+sorted.get(k-1).tick)*.5;
+            double next=k==sorted.size()?Double.POSITIVE_INFINITY:sorted.get(k).tick;
+            double aligned=t;
+            if(len%24==0){
+                double beat=Math.round(t/24)*24;
+                double before=t-prev,after=next-t;
+                boolean isolated=before>=16&&after>=16;
+                boolean repeating=before>=17&&before<=31;
+                boolean continues=after>=17&&after<=31;
+                double tolerance=run>=2&&repeating?8.5:4.5;
+                if(isolated&&(repeating||continues)&&Math.abs(t-beat)<=tolerance){
+                    aligned=beat;run=repeating?run+1:1;
+                }else run=0;
+            }
+            for(int j=i;j<k;j++)output.add(new Hit(sorted.get(j).instrument,aligned));
+            prev=t;i=k;
+        }
+        return output;
+    }
     static int choose(List<Hit> hits,int q,int mode){
         if(mode!=0)return mode;
+        Set<Double> starts=new TreeSet<>();
+        for(Hit h:hits)starts.add(h.tick-q);
         int best=4;
         double min=Double.MAX_VALUE;
         for(int div:new int[]{4,8,3,6}){
-            double step=24.0/div,cost=div==4?0:div==8?1.9:div==3?1.2:2.6;
-            for(Hit h:hits){
-                double x=h.tick-q,err=x-step*Math.round(x/step);
+            double step=24.0/div,cost=div==4?0:div==8?3.5:div==3?1.5:3;
+            int occupied=0;
+            for(double x:starts){
+                int slot=(int)Math.round(x/step);
+                if(slot<div)occupied|=1<<slot;
+                double err=x-step*slot;
                 cost+=err*err;
             }
+            // Never infer a tuplet from an isolated chord or a few empty slots.
+            int n=Integer.bitCount(occupied);
+            if((div==3&&n<3)||(div==6&&n<5)||(div==8&&n<2))continue;
             if(cost<min){min=cost;best=div;}
         }
         return best;
     }
     static List<Row> build(List<Hit> hits,Meter m,int mode,int maxCells){
         int len=m.top*96/m.bottom;
+        if(mode==0)hits=stabilize(hits,len);
         TreeMap<Integer,List<Hit>> chunks=new TreeMap<>();
         for(Hit h:hits){
             int bar=(int)(h.tick+1.49)/len*len;

@@ -150,7 +150,7 @@ public class MainActivity extends Activity {
             int src=lab.target;
             if(lab.learn(peaks,mask,windowStart)){
                 prefs.edit().putString("lab"+src,lab.encode(src)).apply();
-                Toast.makeText(this,INSTRUMENTS[src]+" · 8/8 сохранено",Toast.LENGTH_SHORT).show();
+                notice(INSTRUMENTS[src]+"  ·  8/8\nКалибровка сохранена",true);
             }
             updateControls();return;
         }
@@ -168,7 +168,7 @@ public class MainActivity extends Activity {
     private boolean validMapping(){
         boolean[] used=new boolean[32];
         for(int ch:mapping)if(ch>=0){
-            if(used[ch]){Toast.makeText(this,"Назначь каждому инструменту отдельный канал",Toast.LENGTH_SHORT).show();return false;}
+            if(used[ch]){notice("Назначь каждому инструменту отдельный канал",false);return false;}
             used[ch]=true;
         }
         return true;
@@ -176,7 +176,7 @@ public class MainActivity extends Activity {
     private void calibrate(int i){
         if(lab.target==i){discard();lab.cancel();updateControls();return;}
         if(!fresh()||demo||mapping[i]<0){
-            Toast.makeText(this,"Подключи X32 и назначь канал",Toast.LENGTH_SHORT).show();return;
+            notice("Подключи X32 и назначь канал",false);return;
         }
         if(!validMapping())return;
         discard();lab.begin(i);updateControls();
@@ -251,13 +251,46 @@ public class MainActivity extends Activity {
         metroText.setText("Два такта отсчёта и клик до остановки");swing.invalidate();
         getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
+    private LinearLayout banner;
+    private TextView bannerIcon,bannerText;
+    private final Runnable hideBanner=()->{
+        banner.animate().alpha(0).translationY(dp(12)).setDuration(170)
+            .withEndAction(()->banner.setVisibility(View.GONE)).start();
+    };
+    private void attachBanner(ScrollView scroll){
+        FrameLayout host=new FrameLayout(this);
+        host.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
+        banner=row();banner.setPadding(dp(14),dp(13),dp(14),dp(13));
+        banner.setElevation(dp(9));banner.setVisibility(View.GONE);
+        bannerIcon=label("",18,BG);bannerIcon.setGravity(Gravity.CENTER);
+        banner.addView(bannerIcon,new LinearLayout.LayoutParams(dp(28),dp(28)));
+        bannerText=label("",14,FG);bannerText.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        weight(banner,bannerText,12);
+        banner.setOnClickListener(v->{ui.removeCallbacks(hideBanner);hideBanner.run();});
+        banner.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        lp.setMargins(dp(18),0,dp(18),dp(22));host.addView(banner,lp);
+        setContentView(host);
+    }
+    private void notice(String message,boolean ok){
+        ui.removeCallbacks(hideBanner);banner.animate().cancel();
+        int tint=ok?GREEN:0xffffbf89;
+        GradientDrawable bg=rounded(ok?0xff1a3033:0xff35282a,16);
+        bg.setStroke(dp(1),ok?0xff396763:0xff78574a);
+        banner.setBackground(bg);
+        bannerIcon.setBackground(rounded(tint,14));bannerIcon.setText(ok?"✓":"!");
+        bannerText.setText(message);banner.setAlpha(0f);banner.setTranslationY(dp(14));
+        banner.setVisibility(View.VISIBLE);
+        banner.animate().alpha(1).translationY(0).setDuration(190).start();
+        ui.postDelayed(hideBanner,ok?2400:3600);
+    }
     private void buildUI(){
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
-        LinearLayout root=col();root.setPadding(dp(16),dp(18),dp(16),dp(24));scroll.addView(root);setContentView(scroll);
+        LinearLayout root=col();root.setPadding(dp(16),dp(18),dp(16),dp(24));scroll.addView(root);attachBanner(scroll);
         LinearLayout titleRow=row();
         TextView title=label("DrumStudio",30,FG);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView ver=label("0.3  /  X32",12,ACCENT);titleRow.addView(ver);add(root,titleRow,0);
+        TextView ver=label("0.4  /  X32",12,ACCENT);titleRow.addView(ver);add(root,titleRow,0);
 
         LinearLayout network=card();add(root,network,18);
         add(network,heading("Подключение"),0);
@@ -323,7 +356,7 @@ public class MainActivity extends Activity {
                     prefs.edit().putInt("channel"+i,newChannel).apply();
                     if(newChannel>=0){
                         for(int other=0;other<6;other++)if(other!=i&&mapping[other]==newChannel){
-                            Toast.makeText(MainActivity.this,"Один канал назначен на два инструмента",Toast.LENGTH_SHORT).show();break;
+                            notice("Один канал назначен на два инструмента",false);break;
                         }
                     }
                 }
@@ -369,7 +402,7 @@ public class MainActivity extends Activity {
     private void toggleConnection(){
         if(running&&!demo){stopSource();return;}
         String addr=ip.getText().toString().trim();
-        if(!validIp(addr)){ip.setError("Введи IPv4-адрес пульта");return;}
+        if(!validIp(addr)){notice("Введи IPv4-адрес пульта",false);ip.requestFocus();return;}
         stopSource();prefs.edit().putString("ip",addr).apply();running=true;demo=false;
         int token=++generation;status.setText("Ожидание данных X32…");status.setTextColor(MUTED);
         client=new X32Client(addr,new X32Client.Listener(){
@@ -418,12 +451,12 @@ public class MainActivity extends Activity {
     }
     private void toggleRecord(){
         if(recording){flush();endSession();updateControls();return;}
-        if(!fresh()){Toast.makeText(this,"Сначала подключи пульт или включи демо",Toast.LENGTH_SHORT).show();return;}
+        if(!fresh()){notice("Сначала подключи пульт или включи демо",false);return;}
         boolean has=demo&&demoUnmapped;for(int ch:mapping)has|=ch>=0;
-        if(!has){Toast.makeText(this,"Назначь хотя бы один инструмент",Toast.LENGTH_SHORT).show();return;}
+        if(!has){notice("Назначь хотя бы один инструмент",false);return;}
         if(!validMapping())return;
         try{tone=new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,65);}
-        catch(RuntimeException e){Toast.makeText(this,"Звук метронома недоступен",Toast.LENGTH_SHORT).show();return;}
+        catch(RuntimeException e){notice("Звук метронома недоступен",false);return;}
         discard();clearHits();meter=new Meter(numerator,denominator,bpm,now()+150);takeMeter=meter;
         recordStart=meter.record;recording=true;lastBeat=-1;swing.invalidate();ui.post(tick);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -459,7 +492,7 @@ public class MainActivity extends Activity {
         if(rate==null)return;
         boolean stale=lastPacket>0&&System.nanoTime()/1_000_000L-lastPacket>1000;
         rate.setText("Пакеты: "+packetCount+"  ·  частота: "+(!stale&&packetInterval>0?String.format(Locale.US,"%.1f Гц",1000.0/packetInterval):"—"));
-        if(recording&&hits.size()>=20000){flush();endSession();updateControls();Toast.makeText(this,"Предел 20 000 ударов. Сохрани PDF.",Toast.LENGTH_LONG).show();}
+        if(recording&&hits.size()>=20000){flush();endSession();updateControls();notice("Предел 20 000 ударов. Сохрани PDF.",false);}
         if(stale&&(recording||lab.target>=0)){endSession();updateControls();}
         for(int i=0;i<6;i++){
             int ch=effectiveChannel(i);
@@ -510,8 +543,8 @@ public class MainActivity extends Activity {
     }
     private void buildReader(LinearLayout parent){
         grid=btn("Ритм · Авто",false,()->{
-            String[] names={"Авто","До 1/16","До 1/32","Триоли","Секстоли"};
-            int[] modes={0,4,8,3,6};
+            String[] names={"Авто","Четверти","До 1/8","До 1/16","До 1/32","Триоли","Секстоли"};
+            int[] modes={0,1,2,4,8,3,6};
             new android.app.AlertDialog.Builder(this).setTitle("Ритм всей записи").setItems(names,(dialog,k)->{
                 mode=modes[k];grid.setText("Ритм · "+names[k]);dirty=true;refreshScore();
             }).show();
@@ -547,7 +580,7 @@ public class MainActivity extends Activity {
         intent.setType("application/pdf");
         intent.putExtra(android.content.Intent.EXTRA_TITLE,"DrumStudio-"+System.currentTimeMillis()+".pdf");
         try{startActivityForResult(intent,77);}
-        catch(android.content.ActivityNotFoundException e){pdfRows=null;refreshScore();Toast.makeText(this,"Нет приложения для сохранения файлов",Toast.LENGTH_LONG).show();}
+        catch(android.content.ActivityNotFoundException e){pdfRows=null;refreshScore();notice("Нет приложения для сохранения файлов",false);}
     }
     @Override protected void onActivityResult(int request,int result,android.content.Intent data){
         super.onActivityResult(request,result,data);
@@ -577,7 +610,7 @@ public class MainActivity extends Activity {
                 doc.writeTo(out);
             }catch(Exception e){message="Не удалось записать PDF. Выбери другую папку.";}finally{doc.close();}
             String resultText=message;
-            ui.post(()->{pdfRows=null;if(!isDestroyed()){refreshScore();Toast.makeText(this,resultText,Toast.LENGTH_LONG).show();}});
+            ui.post(()->{pdfRows=null;if(!isDestroyed()){refreshScore();notice(resultText,resultText.equals("PDF сохранён"));}});
         },"Studio-PDF").start();
     }
 }
