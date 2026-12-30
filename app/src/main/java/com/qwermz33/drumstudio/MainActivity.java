@@ -82,7 +82,7 @@ public class MainActivity extends Activity {
         prefs=getSharedPreferences("studio",MODE_PRIVATE);
         Arrays.fill(db,-90);
         for(int i=0;i<6;i++){
-            mapping[i]=prefs.getInt("channel"+i,-1);
+            mapping[i]=prefs.getInt("channel"+i,-1);manual[i]=prefs.getBoolean("manual"+i,false);
             threshold[i]=prefs.getInt("threshold"+i,DEFAULT_THRESHOLDS[i]);
             detectors[i]=new HitDetector();
         }
@@ -284,13 +284,103 @@ public class MainActivity extends Activity {
         banner.animate().alpha(1).translationY(0).setDuration(190).start();
         ui.postDelayed(hideBanner,ok?2400:3600);
     }
+    private final boolean[] manual=new boolean[6];
+    private Button remap,traceStart,traceSave;
+    private TextView mappingInfo,traceInfo;
+    private Trace trace;
+    private boolean writing;
+    private int exercise;
+    private final String[] tags={"quiet","snare","hat","snare_hat","kick","kick_hat","tom_small","tom_mid","tom_big","groove","roll"};
+    private boolean collecting(){return trace!=null&&trace.active;}
+    private void autoAssign(){
+        refreshNames();
+        if(client==null||recording||lab.target>=0||collecting())return;
+        int n=0;for(String s:names)if(s!=null)n++;
+        if(n<32){mappingInfo.setText("Получено названий: "+n+"/32. При необходимости обнови список.");return;}
+        int[] proposed=ChannelMap.propose(names,mapping,manual);
+        if(!Arrays.equals(proposed,mapping)){
+            SharedPreferences.Editor edit=prefs.edit();
+            for(int i=0;i<6;i++){
+                mapping[i]=proposed[i];edit.putInt("channel"+i,mapping[i]);detectors[i].reset();
+            }
+            edit.apply();resetLab();refreshNames();
+        }
+        int assigned=0;for(int ch:mapping)if(ch>=0)assigned++;
+        mappingInfo.setText("Назначено "+assigned+"/6  ·  "+(assigned==6?"Проверь каналы ниже":"Для остальных выбери канал вручную"));
+    }
+    private void retryNames(){
+        if(client==null){notice("Сначала подключи X32",false);return;}
+        for(int i=0;i<6;i++){manual[i]=false;prefs.edit().putBoolean("manual"+i,false).apply();}
+        Arrays.fill(names,null);mappingInfo.setText("Запрашиваю названия каналов…");
+        client.reloadNames=true;
+    }
+    private void buildTrace(LinearLayout root){
+        LinearLayout l=card();add(root,l,12);add(l,heading("Диагностика X32"),0);
+        add(l,label("Выбирай этап перед игрой. Пишутся уровни 32 входов, Gate, динамика и доступный RTA. Без аудио. До 5 минут.",12,MUTED),6);
+        Spinner stages=new Spinner(this);
+        String[] list={"Тишина","Малый","Хэт","Малый + хэт","Бочка","Бочка + хэт","Том малый","Том средний","Том большой","Ритм","Дробь"};
+        ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,list);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        stages.setAdapter(a);
+        stages.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> v,View child,int pos,long id){
+                exercise=pos;if(collecting())trace.tag=tags[pos];
+            }
+            public void onNothingSelected(AdapterView<?> v){}
+        });
+        add(l,stages,8);
+        traceInfo=label("Нет записи",13,GREEN);add(l,traceInfo,6);
+        traceStart=btn("Начать диагностику",true,this::toggleTrace);
+        traceSave=btn("Сохранить CSV",false,this::saveTrace);
+        add(l,traceStart,10);add(l,traceSave,6);
+    }
+    private void beginTrace(){
+        if(!fresh()||client==null||!validMapping()){notice("Проверь подключение и каналы",false);return;}
+        trace=new Trace(now(),mapping);trace.tag=tags[exercise];
+        client.diagnostics=true;traceInfo.setText("Ожидание пакетов…");
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);updateControls();
+    }
+    private void toggleTrace(){
+        if(collecting()){finishTrace();return;}
+        if(trace==null){beginTrace();return;}
+        new android.app.AlertDialog.Builder(this).setTitle("Заменить предыдущую диагностику?")
+          .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,k)->beginTrace()).show();
+    }
+    private void finishTrace(){
+        if(client!=null)client.diagnostics=false;
+        if(trace!=null){
+            trace.active=false;traceInfo.setText(trace.summary());
+            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            updateControls();
+        }
+    }
+    private void saveTrace(){
+        android.content.Intent i=new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(android.content.Intent.CATEGORY_OPENABLE);i.setType("text/csv");
+        i.putExtra(android.content.Intent.EXTRA_TITLE,"DrumStudio-X32-"+System.currentTimeMillis()+".csv");
+        try{startActivityForResult(i,78);}catch(android.content.ActivityNotFoundException e){notice("Нет приложения для сохранения файлов",false);}
+    }
+    private void writeTrace(android.net.Uri uri){
+        Trace copy=trace;writing=true;updateControls();
+        new Thread(()->{
+            
+            try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"w")){
+                if(out==null)throw new java.io.IOException();
+                out.write(copy.csv().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.flush();
+            }catch(Exception e){
+                ui.post(()->{if(!isDestroyed()){writing=false;updateControls();notice("Ошибка сохранения CSV",false);}});return;
+            }
+            ui.post(()->{if(!isDestroyed()){writing=false;updateControls();notice("Диагностика сохранена",true);}});
+        },"Studio-CSV").start();
+    }
     private void buildUI(){
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(BG);
         LinearLayout root=col();root.setPadding(dp(16),dp(18),dp(16),dp(24));scroll.addView(root);attachBanner(scroll);
         LinearLayout titleRow=row();
         TextView title=label("DrumStudio",30,FG);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView ver=label("0.5  /  X32",12,ACCENT);titleRow.addView(ver);add(root,titleRow,0);
+        TextView ver=label("0.6  /  X32",12,ACCENT);titleRow.addView(ver);add(root,titleRow,0);
 
         LinearLayout network=card();add(root,network,18);
         add(network,heading("Подключение"),0);
@@ -304,6 +394,7 @@ public class MainActivity extends Activity {
         rate=label("Пакеты: 0  ·  частота: —",12,MUTED);add(network,rate,9);
         add(network,label("Телефон и пульт должны быть в одной локальной сети. Приложение не изменяет настройки пульта.",12,MUTED),7);
 
+        buildTrace(root);
         LinearLayout notation=card();add(root,notation,12);
         add(notation,heading("Метроном"),0);
         LinearLayout rhythm=row();
@@ -321,7 +412,11 @@ public class MainActivity extends Activity {
         weight(recRow,record,0);clearButton=btn("Очистить",false,this::clearHits);weight(recRow,clearButton,8);add(notation,recRow,12);
         buildReader(notation);
         LinearLayout setup=card();add(root,setup,12);add(setup,heading("Микрофоны"),0);
-        add(setup,label("Назначь каждому инструменту свой канал. Порог ниже — чувствительность выше.",12,MUTED),6);
+        mappingInfo=label("Автовыбор по названиям при подключении",13,GREEN);add(setup,mappingInfo,6);
+        remap=btn("Обновить по названиям",false,()->new android.app.AlertDialog.Builder(this)
+            .setTitle("Заменить ручные назначения?").setMessage("При изменении каналов калибровка сбросится.")
+            .setNegativeButton("Отмена",null).setPositiveButton("Обновить",(dialog,k)->retryNames()).show());
+        add(setup,remap,8);
         for(int i=0;i<6;i++) buildInstrument(setup,i);
 
         buildLab(root);
@@ -349,10 +444,10 @@ public class MainActivity extends Activity {
         refillSpinner(i);spinner.setSelection(mapping[i]+1);add(parent,spinner,5);
         spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
             @Override public void onItemSelected(AdapterView<?> p,View v,int pos,long id){
-                if(binding)return;
+                if(binding||pos!=p.getSelectedItemPosition()||collecting())return;
                 int newChannel=pos-1;
                 if(mapping[i]!=newChannel){
-                    mapping[i]=newChannel;detectors[i].reset();resetLab();
+                    manual[i]=true;prefs.edit().putBoolean("manual"+i,true).apply();mapping[i]=newChannel;detectors[i].reset();resetLab();
                     prefs.edit().putInt("channel"+i,newChannel).apply();
                     if(newChannel>=0){
                         for(int other=0;other<6;other++)if(other!=i&&mapping[other]==newChannel){
@@ -406,7 +501,15 @@ public class MainActivity extends Activity {
         stopSource();prefs.edit().putString("ip",addr).apply();running=true;demo=false;
         int token=++generation;status.setText("Ожидание данных X32…");status.setTextColor(MUTED);
         client=new X32Client(addr,new X32Client.Listener(){
-            public void onLevels(float[] levels,long t){ui.post(()->{if(generation==token&&running)feed(levels,t);});}
+            public void onFrame(Osc.Message msg,long t){ui.post(()->{
+                if(generation!=token||!running)return;
+                if(collecting()){
+                    trace.append(msg,t);
+                    if(!trace.active)finishTrace();
+                    else if((trace.meters+trace.spectra)%8==0)traceInfo.setText(trace.summary());
+                }
+                if(msg.levels!=null)feed(msg.levels,t);
+            });}
             public void onName(int ch,String name){ui.post(()->{
                 if(generation==token&&running){names[ch-1]=name;channelLabels[ch-1].setText(channelTitle(ch-1));ui.removeCallbacks(nameRefresh);ui.postDelayed(nameRefresh,350);}
             });}
@@ -416,7 +519,7 @@ public class MainActivity extends Activity {
         });
         updateControls();client.start();
     }
-    private final Runnable nameRefresh=()->refreshNames();
+    private final Runnable nameRefresh=this::autoAssign;
     private void toggleDemo(){
         if(demo){stopSource();return;}
         stopSource();running=true;demo=true;demoTick=0;
@@ -425,6 +528,7 @@ public class MainActivity extends Activity {
         status.setTextColor(ACCENT);updateControls();ui.post(demoLoop);
     }
     private void stopSource(){
+        if(collecting())finishTrace();
         endSession();generation++;running=false;demo=false;recording=false;demoUnmapped=false;
         if(client!=null){client.close();client=null;}
         ui.removeCallbacks(demoLoop);ui.removeCallbacks(nameRefresh);
@@ -435,19 +539,25 @@ public class MainActivity extends Activity {
     private void updateControls(){
         connect.setText(running&&!demo?"Отключить":"Подключить");demoBtn.setText(demo?"Стоп демо":"Демо");
         boolean learning=lab.target>=0;
+        boolean tracing=collecting();
+        traceStart.setText(tracing?"Остановить диагностику":"Начать диагностику");
+        traceStart.setEnabled(!writing&&!learning&&!recording&&client!=null);
+        traceSave.setEnabled(!writing&&!tracing&&trace!=null&&trace.meters>0);
+        remap.setEnabled(!learning&&!tracing&&!recording&&client!=null);
+        demoBtn.setEnabled(!tracing);
         signature.setText(numerator+"/"+denominator);
-        signature.setEnabled(!recording);clearButton.setEnabled(!recording);record.setEnabled(!learning);
+        signature.setEnabled(!recording);clearButton.setEnabled(!recording);record.setEnabled(!learning&&!tracing);
         protection.setEnabled(!learning&&!recording);
         labText.setText(learning?INSTRUMENTS[lab.target]+"  ·  "+lab.count+"/8":"");
         labText.setVisibility(learning?View.VISIBLE:View.GONE);
         for(int k=0;k<6;k++){
             Button b=learnButtons[k];
-            b.setEnabled(!recording&&(!learning||lab.target==k));
+            b.setEnabled(!tracing&&!recording&&(!learning||lab.target==k));
             b.setText(INSTRUMENTS[k]+"   ·   "+(lab.target==k?"Отмена  "+lab.count+"/8":mapping[k]<0?"Нет канала":lab.ready(k)?"8/8   ↻":"Начать  0/8"));
             sliders[k].setEnabled(!learning);
         }
         record.setText(recording?(now()<recordStart?"Отменить":"Остановить"):"Начать запись");ip.setEnabled(!running||demo);
-        for(Spinner s:channelSpinners)if(s!=null)s.setEnabled(!recording&&!learning);
+        for(Spinner s:channelSpinners)if(s!=null)s.setEnabled(!recording&&!learning&&!tracing);
     }
     private void toggleRecord(){
         if(recording){flush();endSession();updateControls();return;}
@@ -600,6 +710,10 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,android.content.Intent data){
         super.onActivityResult(request,result,data);
+        if(request==78){
+            if(result==RESULT_OK&&data!=null&&data.getData()!=null&&trace!=null)writeTrace(data.getData());
+            return;
+        }
         if(request!=77||pdfRows==null)return;
         if(result!=RESULT_OK||data==null||data.getData()==null){pdfRows=null;refreshScore();return;}
         android.net.Uri uri=data.getData();

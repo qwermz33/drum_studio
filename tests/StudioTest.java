@@ -113,6 +113,26 @@ class StudioTest {
                 for(Notation.Note n:row.notes)if(n.mask!=0)played++;
             check(played==div,"retain rapid strokes "+div);
         }
+        String[] channels=new String[32];
+        channels[0]="Hi-het";channels[1]="Kick";channels[4]="Maliy";
+        channels[6]="Tom Middle";channels[7]="Tom Small";channels[15]="Tom Big";
+        int[] assigned=ChannelMap.propose(channels,new int[6],new boolean[6]);
+        check(Arrays.equals(assigned,new int[]{1,4,0,7,6,15}),"X32 Rack channel names");
+        channels[20]="HI HAT";
+        check(ChannelMap.propose(channels,assigned,new boolean[6])[2]==-1,"ambiguous hat");
+        boolean[] manual=new boolean[6];manual[2]=true;
+        check(ChannelMap.propose(channels,assigned,manual)[2]==0,"manual override");
+        ByteBuffer rt=ByteBuffer.allocate(224);
+        rt.put(Osc.query(Osc.RTA));rt.put(new byte[]{44,98,0,0}).putInt(204);
+        rt.order(ByteOrder.LITTLE_ENDIAN).putInt(50);
+        for(int i=0;i<100;i++)rt.putShort((short)(-256*i));
+        Osc.Message spectrum=Osc.parse(rt.array(),224);
+        check(spectrum.spectrum[99]==-99&&spectrum.levels==null,"RTA decode");
+        check(Osc.parse(rt.array(),223)==null,"reject truncated spectrum");
+        Trace trace=new Trace(1000,assigned);
+        trace.append(m,1000);trace.append(spectrum,1010);trace.append(m,1050);
+        check(trace.meters==2&&trace.spectra==1&&trace.csv().contains("10,rta_db,quiet"),"capture CSV");
+        check(trace.csv().contains("setup,2,5,1,8,7,16"),"channel order");
         System.out.println("OSC and detector tests passed");
     }
 }

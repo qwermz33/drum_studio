@@ -16,11 +16,13 @@ final class Osc {
         string(out, address);
         return out.toByteArray(); // X32 accepts an address without type tags for queries.
     }
-    static byte[] meterRequest() {
+    static final String RTA="/meters/15",SOURCE="/-stat/rtasource";
+    static byte[] meterRequest(){return meterRequest(METERS);}
+    static byte[] meterRequest(String id) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         string(out, "/meters");
         string(out, ",s");
-        string(out, METERS);
+        string(out, id);
         return out.toByteArray();
     }
     static String channelAddress(int channel) {
@@ -35,9 +37,11 @@ final class Osc {
     static final class Message {
         final String address;
         final String value;
-        final float[] levels;
+        final float[] levels, values, spectrum;
         Message(String address, String value, float[] levels) {
-            this.address = address; this.value = value; this.levels = levels;
+            this.address = address; this.value = value; this.values=METERS.equals(address)?levels:null;
+            this.levels=values==null?null:Arrays.copyOf(values,32);
+            this.spectrum=RTA.equals(address)?levels:null;
         }
     }
     private static String readString(ByteBuffer b) {
@@ -58,7 +62,9 @@ final class Osc {
             ByteBuffer b = ByteBuffer.wrap(packet, 0, length).order(ByteOrder.BIG_ENDIAN);
             String address = readString(b);
             String type = readString(b);
-            if (METERS.equals(address) && ",b".equals(type)) {
+            if(SOURCE.equals(address)&&",i".equals(type)&&b.remaining()==4)
+                return new Message(address,Integer.toString(b.getInt()),null);
+            if ((METERS.equals(address)||RTA.equals(address)) && ",b".equals(type)) {
                 if (b.remaining() < 8) return null;
                 int bytes = b.getInt();
                 if (bytes < 4 || bytes > b.remaining()) return null;
@@ -66,12 +72,18 @@ final class Osc {
                 b.limit(limit);
                 b.order(ByteOrder.LITTLE_ENDIAN);
                 int count = b.getInt();
+                if(RTA.equals(address)){
+                    if((count!=50&&count!=100)||b.remaining()!=200)return null;
+                    float[] spectrum=new float[100];
+                    for(int i=0;i<100;i++)spectrum[i]=b.getShort()/256f;
+                    return new Message(address,null,spectrum);
+                }
                 // /meters/1: 32 inputs, 32 gate and 32 dynamics reductions.
                 if (count != 96 || b.remaining() != count * 4) return null;
-                float[] levels = new float[32];
-                for (int i = 0; i < 32; i++) {
+                float[] levels = new float[96];
+                for (int i = 0; i < 96; i++) {
                     float f = b.getFloat();
-                    if (!Float.isFinite(f) || f < 0 || f > 16) return null;
+                    if (!Float.isFinite(f) || (i<32 && (f < 0 || f > 16))) return null;
                     levels[i] = f;
                 }
                 return new Message(address, null, levels);

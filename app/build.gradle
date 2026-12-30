@@ -3,11 +3,11 @@ android {
     namespace 'com.qwermz33.drumstudio'
     compileSdk 35
     defaultConfig {
-        applicationId 'com.qwermz33.drumstudio'
+        applicationId 'com.qwermz33.drumstudio.probe'
         minSdk 24
         targetSdk 35
         versionCode = Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
-        versionName '0.5.0'
+        versionName '0.6.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
