@@ -31,4 +31,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "preview-${GITHUB_RUN_NUMBER}" DrumStudio.apk --target "$GITHUB_SHA" --prerelease --title "DrumStudio X32 0.7 · preview ${GITHUB_RUN_NUMBER}" --notes "Экспериментальная сборка для X32. Debug-подпись: обновление поверх другой сборки может быть недоступно."
+          gh release create "preview-${GITHUB_RUN_NUMBER}" DrumStudio.apk --target "$GITHUB_SHA" --prerelease --title "DrumStudio X32 0.7.1 · preview ${GITHUB_RUN_NUMBER}" --notes "Экспериментальная сборка для X32. Debug-подпись: обновление поверх другой сборки может быть недоступно."

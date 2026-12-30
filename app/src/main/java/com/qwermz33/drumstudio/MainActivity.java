@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.*;
@@ -381,7 +382,7 @@ public class MainActivity extends Activity {
         LinearLayout titleRow=row();
         TextView title=label("DrumStudio",30,FG);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         titleRow.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView ver=label("0.7  /  X32",12,ACCENT);titleRow.addView(ver);add(root,titleRow,0);
+        TextView ver=label("0.7.1  /  X32",12,ACCENT);titleRow.addView(ver);add(root,titleRow,0);
 
         LinearLayout network=card();add(root,network,18);
         add(network,heading("Подключение"),0);
@@ -400,9 +401,9 @@ public class MainActivity extends Activity {
         add(notation,heading("Метроном"),0);
         LinearLayout rhythm=row();
         signature=btn("4/4",false,this::chooseMeter);weight(rhythm,signature,0);
-        rhythm.addView(btn("−",false,()->changeBpm(-1)),new LinearLayout.LayoutParams(dp(42),dp(44)));
+        rhythm.addView(tempoButton("−",-1),new LinearLayout.LayoutParams(dp(42),dp(44)));
         bpmView=label(bpm+" BPM",14,FG);bpmView.setGravity(Gravity.CENTER);rhythm.addView(bpmView,new LinearLayout.LayoutParams(dp(78),-2));
-        rhythm.addView(btn("+",false,()->changeBpm(1)),new LinearLayout.LayoutParams(dp(42),dp(44)));
+        rhythm.addView(tempoButton("+",1),new LinearLayout.LayoutParams(dp(42),dp(44)));
         add(notation,rhythm,8);
         swing=new Swing();notation.addView(swing,new LinearLayout.LayoutParams(-1,dp(60)));
         metroText=label("Два такта отсчёта и клик до остановки",13,GREEN);metroText.setGravity(Gravity.CENTER);add(notation,metroText,4);
@@ -487,6 +488,48 @@ public class MainActivity extends Activity {
         binding=true;for(int i=0;i<6;i++)refillSpinner(i);binding=false;
         for(int ch=0;ch<32;ch++)channelLabels[ch].setText(channelTitle(ch));
     }
+    private View heldTempo;
+    private int tempoDelta, repeats;
+    private final Runnable repeatTempo=new Runnable(){
+        @Override public void run(){
+            if(heldTempo==null||!heldTempo.isPressed()||!heldTempo.hasWindowFocus()
+                    ||!heldTempo.isShown()||recording){
+                stopTempoRepeat();
+                return;
+            }
+            int before=bpm;
+            changeBpm(tempoDelta);
+            if(bpm==before){stopTempoRepeat();return;}
+            ui.postDelayed(this,++repeats<8?100:45);
+        }
+    };
+    private void stopTempoRepeat(){
+        ui.removeCallbacks(repeatTempo);
+        heldTempo=null;
+    }
+    private Button tempoButton(String label,int delta){
+        Button b=btn(label,false,()->changeBpm(delta));
+        b.setOnLongClickListener(v->{
+            stopTempoRepeat();
+            if(!recording){
+                heldTempo=v;
+                tempoDelta=delta;
+                repeats=0;
+                repeatTempo.run();
+            }
+            return true; // Android suppresses the extra click on release.
+        });
+        b.setOnTouchListener((v,event)->{
+            int action=event.getActionMasked();
+            if(heldTempo==v&&(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL
+                    ||action==MotionEvent.ACTION_POINTER_UP
+                    ||event.getX()<0||event.getX()>=v.getWidth()
+                    ||event.getY()<0||event.getY()>=v.getHeight()))stopTempoRepeat();
+            return false; // Preserve native button clicks and scrolling.
+        });
+        return b;
+    }
+    @Override protected void onPause(){stopTempoRepeat();super.onPause();}
     private void changeBpm(int delta){
         if(recording)return;
         bpm=Math.max(30,Math.min(300,bpm+delta));bpmView.setText(bpm+" BPM");prefs.edit().putInt("bpm",bpm).apply();
@@ -574,6 +617,7 @@ public class MainActivity extends Activity {
         if(!validMapping())return;
         try{tone=new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,65);}
         catch(RuntimeException e){notice("Звук метронома недоступен",false);return;}
+        stopTempoRepeat();
         discard();clearHits();meter=new Meter(numerator,denominator,bpm,now()+150);takeMeter=meter;
         recordStart=meter.record;recording=true;lastBeat=-1;swing.invalidate();ui.post(tick);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
